@@ -11,6 +11,5 @@ import lombok.*;
 public class UsersViewTm {
     private String userId;
     private String userName;
-    private String password;
     private JFXButton deleteBtn;
 }

@@ -6,10 +6,8 @@ import com.jfoenix.controls.JFXTextField;
 import edu.icet.crm.bo.BoFactory;
 import edu.icet.crm.bo.BoType;
 import edu.icet.crm.bo.custom.LogInViewBo;
-import edu.icet.crm.dto.UserDto;
-import javafx.animation.Animation;
-import javafx.animation.KeyFrame;
-import javafx.animation.Timeline;
+import edu.icet.crm.mail.SmtpMailSender;
+import edu.icet.crm.security.PasswordHash;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
@@ -21,23 +19,16 @@ import javafx.scene.layout.AnchorPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import javafx.scene.control.Alert;
-import javafx.util.Duration;
 
 import java.io.IOException;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
+import java.security.SecureRandom;
 import java.util.Optional;
-import javax.mail.*;
-import javax.mail.internet.InternetAddress;
-import javax.mail.internet.MimeMessage;
-import java.util.Properties;
-import java.util.Random;
 
 public class LoginViewController {
 
+    private static final SecureRandom OTP_RANDOM = new SecureRandom();
     private final LogInViewBo logInViewBo = BoFactory.getInstance().getBo(BoType.LOGIN_VIEW_BO);
+    private final SmtpMailSender mailSender = new SmtpMailSender();
     public AnchorPane pane;
     public JFXPasswordField txtPassword;
 
@@ -48,35 +39,22 @@ public class LoginViewController {
     private JFXTextField txtEmail;
 
 
-//    private JFXTextField txtPassword;
-
-
     @FXML
     public void btnSubmitOnAction(ActionEvent actionEvent) throws IOException {
-        String userName = txtEmail.getText();
-        String enteredPassword = txtPassword.getText();
+        String role;
+        try {
+            role = logInViewBo.authenticate(txtEmail.getText(), txtPassword.getText());
+        } catch (RuntimeException e) {
+            showAlert("Login Unavailable", "Check the database connection and try again.");
+            return;
+        } finally {
+            txtPassword.clear();
+        }
 
-        UserDto userDto = logInViewBo.getUsers().stream()
-                .filter(user -> user.getUserName().equals(userName))
-                .findFirst()
-                .orElse(null);
-
-        if (userDto != null) {
-            String storedPassword = userDto.getPassword();
-
-            if (storedPassword.equals(hashPassword(enteredPassword))) {
-                String role = userDto.getRole();
-
-                if ("employee".equals(role)) {
-                    loadEmployeeView();
-                } else if ("admin".equals(role)) {
-                    loadAdminView();
-                } else {
-                    showAlert("Login Failed", "Invalid role.");
-                }
-            } else {
-                showAlert("Login Failed", "Invalid username or password.");
-            }
+        if ("employee".equals(role)) {
+            loadEmployeeView();
+        } else if ("admin".equals(role)) {
+            loadAdminView();
         } else {
             showAlert("Login Failed", "Invalid username or password.");
         }
@@ -96,23 +74,6 @@ public class LoginViewController {
         stage.setScene(new Scene(root));
     }
 
-    private String hashPassword(String password) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("MD5");
-            byte[] hashedBytes = md.digest(password.getBytes());
-            StringBuilder stringBuilder = new StringBuilder();
-
-            for (byte b : hashedBytes) {
-                stringBuilder.append(Integer.toString((b & 0xff) + 0x100, 16).substring(1));
-            }
-
-            return stringBuilder.toString();
-        } catch (NoSuchAlgorithmException e) {
-            e.printStackTrace();
-            return null;
-        }
-    }
-
     @FXML
     public void forgottenPasswordBtnOnAction(ActionEvent actionEvent) {
         TextInputDialog dialog = new TextInputDialog();
@@ -125,25 +86,27 @@ public class LoginViewController {
     }
 
     private void processEmailForPasswordReset(String email) {
-        UserDto userDto = logInViewBo.getUsers().stream()
-                .filter(user -> user.getUserName().equals(email))
-                .findFirst()
-                .orElse(null);
-
-        if (userDto != null) {
-            String generatedOTP = generateOTP();
-            sendOTPEmail(email, generatedOTP);
-            boolean isOTPVerified = showOTPVerificationDialog(email, generatedOTP);
-
-            if (isOTPVerified) {
-                showPasswordResetDialog(email);
+        try {
+            if (!logInViewBo.accountExists(email)) {
+                showAlert("Email Not Found", "The provided email address is not registered.");
+                return;
             }
-        } else {
-            showAlert("Email Not Found", "The provided email address is not registered.");
+        } catch (RuntimeException e) {
+            showAlert("Password Reset Unavailable", "Check the database connection and try again.");
+            return;
+        }
+
+        String generatedOTP = String.valueOf(100000 + OTP_RANDOM.nextInt(900000));
+        if (!mailSender.send(email, "Password Reset OTP", "Your OTP for password reset is: " + generatedOTP)) {
+            showAlert("Password Reset Unavailable", "The reset code could not be sent. Please try again later.");
+            return;
+        }
+        if (showOTPVerificationDialog(generatedOTP)) {
+            showPasswordResetDialog(email);
         }
     }
 
-    private boolean showOTPVerificationDialog(String email, String generatedOTP) {
+    private boolean showOTPVerificationDialog(String generatedOTP) {
         TextInputDialog dialog = new TextInputDialog();
         dialog.setTitle("OTP Verification");
         dialog.setHeaderText("Enter the OTP sent to your email");
@@ -166,7 +129,7 @@ public class LoginViewController {
 
         Alert passwordResetDialog = new Alert(Alert.AlertType.CONFIRMATION);
         passwordResetDialog.setTitle("Password Reset");
-        passwordResetDialog.setHeaderText("Enter your new password");
+        passwordResetDialog.setHeaderText("Enter your new password (" + PasswordHash.MINIMUM_LENGTH + " characters minimum)");
         passwordResetDialog.getDialogPane().setContent(content);
 
         ButtonType confirmButton = new ButtonType("Reset Password", ButtonType.OK.getButtonData());
@@ -180,65 +143,29 @@ public class LoginViewController {
                 String newPassword = newPasswordField.getText();
                 String confirmPassword = confirmPasswordField.getText();
 
-                if (newPassword.equals(confirmPassword)) {
-                    boolean passwordUpdateResult = resetPasswordInDatabase(email, newPassword);
-
-                    if (passwordUpdateResult) {
-                        showAlert("Password Reset", "Password updated successfully!");
-                    } else {
-                        showAlert("Password Reset Failed", "Failed to update password. Please try again.");
-                    }
-                } else {
+                if (!newPassword.equals(confirmPassword)) {
                     showAlert("Password Reset Failed", "Passwords do not match. Please enter matching passwords.");
+                } else if (newPassword.length() < PasswordHash.MINIMUM_LENGTH) {
+                    showAlert("Password Reset Failed", "Use at least " + PasswordHash.MINIMUM_LENGTH + " characters.");
+                } else {
+                    applyPasswordReset(email, newPassword);
                 }
             }
         });
     }
 
 
-    private boolean resetPasswordInDatabase(String email, String newPassword) {
-        String hashedPassword=hashPassword(newPassword);
-        return logInViewBo.updatePassword(email,hashedPassword);
-    }
-
-    private void sendOTPEmail(String toEmail, String otp) {
-
-        final String username = "minura21173@gmail.com";
-        final String password = "debt dqbn vjyk anxu";
-
-        Properties props = new Properties();
-        props.put("mail.smtp.auth", "true");
-        props.put("mail.smtp.starttls.enable", "true");
-        props.put("mail.smtp.host", "smtp.gmail.com");
-        props.put("mail.smtp.port", "587");
-
-        Session session = Session.getInstance(props,
-                new Authenticator() {
-                    protected PasswordAuthentication getPasswordAuthentication() {
-                        return new PasswordAuthentication(username, password);
-                    }
-                });
-
+    private void applyPasswordReset(String email, String newPassword) {
         try {
-            Message message = new MimeMessage(session);
-            message.setFrom(new InternetAddress(username));
-            message.setRecipients(Message.RecipientType.TO, InternetAddress.parse(toEmail));
-            message.setSubject("Password Reset OTP");
-            message.setText("Your OTP for password reset is: " + otp);
-
-            Transport.send(message);
-
-            System.out.println("Email sent successfully.");
-
-        } catch (MessagingException e) {
-            e.printStackTrace();
+            if (logInViewBo.updatePassword(email, newPassword)) {
+                showAlert("Password Reset", "Password updated successfully.");
+                return;
+            }
+        } catch (RuntimeException e) {
+            showAlert("Password Reset Failed", "Check the database connection and try again.");
+            return;
         }
-    }
-
-    private String generateOTP() {
-        Random random = new Random();
-        int otp = 100000 + random.nextInt(900000);
-        return String.valueOf(otp);
+        showAlert("Password Reset Failed", "Failed to update password. Please try again.");
     }
 
     private void showAlert(String title, String content) {
