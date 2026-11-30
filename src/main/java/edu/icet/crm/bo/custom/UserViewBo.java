@@ -6,6 +6,7 @@ import java.util.List;
 public interface UserViewBo extends SuperBo {
     List<UserDto> getUsers();
     boolean addUser(UserDto userDto);
+    boolean createFirstOwner(String email, char[] password);
     boolean deleteUser(String userId);
     int getLastUserId();
 }

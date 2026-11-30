@@ -5,31 +5,36 @@ import edu.icet.crm.dao.DaoFactory;
 import edu.icet.crm.dao.custom.UsersViewDao;
 import edu.icet.crm.dao.util.DaoType;
 import edu.icet.crm.dto.UserDto;
-import edu.icet.crm.entity.UsersEntity;
+import edu.icet.crm.security.PasswordHash;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 public class UserViewBoImpl implements UserViewBo {
 
-    UsersViewDao usersViewDao = DaoFactory.getInstance().getDao(DaoType.USERS_VIEW_DAO);
+    private final UsersViewDao usersViewDao = DaoFactory.getInstance().getDao(DaoType.USERS_VIEW_DAO);
 
     @Override
     public List<UserDto> getUsers() {
-        List<UsersEntity> usersEntities = usersViewDao.getAllUsers();
-        return usersEntities.stream()
-                .map(usersEntity -> new UserDto(
-                        usersEntity.getUserId(),
-                        usersEntity.getUserName(),
-                        usersEntity.getPassword(),
-                        usersEntity.getRole()
-                ))
-                .collect(Collectors.toList());
+        return usersViewDao.getEmployees();
     }
 
     @Override
     public boolean addUser(UserDto userDto) {
-        return usersViewDao.addUser(userDto);
+        String password = userDto.getPassword();
+        if (password == null || password.length() < PasswordHash.MINIMUM_LENGTH) {
+            return false;
+        }
+
+        return usersViewDao.addUser(new UserDto(userDto.getUserId(), userDto.getUserName(),
+                PasswordHash.create(password), userDto.getRole()));
+    }
+
+    @Override
+    public boolean createFirstOwner(String email, char[] password) {
+        if (password.length < PasswordHash.MINIMUM_LENGTH) {
+            return false;
+        }
+        return usersViewDao.createFirstOwner(new UserDto("user1", email, PasswordHash.create(password), "admin"));
     }
 
     @Override
@@ -39,10 +44,7 @@ public class UserViewBoImpl implements UserViewBo {
 
     @Override
     public int getLastUserId() {
-        if (usersViewDao.getLastUserId() == null) {
-            return 0;
-        } else {
-            return Integer.parseInt(usersViewDao.getLastUserId().split("[r]")[1]);
-        }
+        String lastId = usersViewDao.getLastUserId();
+        return lastId == null ? 0 : Integer.parseInt(lastId.substring("user".length()));
     }
 }

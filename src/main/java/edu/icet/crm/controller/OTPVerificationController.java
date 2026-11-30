@@ -1,15 +1,15 @@
 package edu.icet.crm.controller;
 
 
-import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXTextField;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.scene.control.Alert;
 
-import java.util.Random;
+import java.security.SecureRandom;
 
 public class OTPVerificationController {
+    private static final SecureRandom OTP_RANDOM = new SecureRandom();
 
     @FXML
     private JFXTextField txtOTP;
@@ -20,7 +20,6 @@ public class OTPVerificationController {
     public void setEmail(String email) {
         this.email = email;
         this.generatedOTP = generateOTP();
-        System.out.println("Generated OTP: " + generatedOTP);
     }
 
     @FXML
@@ -44,9 +43,6 @@ public class OTPVerificationController {
     }
 
     String generateOTP() {
-
-        Random random = new Random();
-        int otp = 100000 + random.nextInt(900000);
-        return String.valueOf(otp);
+        return String.valueOf(100000 + OTP_RANDOM.nextInt(900000));
     }
 }

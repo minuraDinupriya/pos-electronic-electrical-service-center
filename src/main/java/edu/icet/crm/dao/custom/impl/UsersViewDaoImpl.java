@@ -10,19 +10,17 @@ import org.hibernate.Session;
 import org.hibernate.Transaction;
 import org.hibernate.query.Query;
 
-import java.util.ArrayList;
 import java.util.List;
 
 public class UsersViewDaoImpl implements UsersViewDao {
 
     @Override
-    public List<UsersEntity> getAllUsers() {
+    public List<UserDto> getEmployees() {
         try (Session session = HibernateUtil.getSession()) {
-            Query<UsersEntity> query = session.createQuery("FROM UsersEntity", UsersEntity.class);
-            return query.list();
-        } catch (Exception e) {
-            e.printStackTrace();
-            return null;
+            return session.createQuery("SELECT new edu.icet.crm.dto.UserDto(userId, userName)"
+                            + " FROM UsersEntity WHERE role = :role", UserDto.class)
+                    .setParameter("role", "employee")
+                    .list();
         }
     }
 
@@ -32,6 +30,14 @@ public class UsersViewDaoImpl implements UsersViewDao {
         Transaction transaction = session.beginTransaction();
 
         try {
+            long matches = session.createQuery(
+                            "SELECT count(*) FROM UsersEntity WHERE userName = :email", Long.class)
+                    .setParameter("email", userDto.getUserName())
+                    .getSingleResult();
+            if (matches != 0) {
+                transaction.rollback();
+                return false;
+            }
 
             UsersEntity userEntity = new UsersEntity(
                     userDto.getUserId(),
@@ -54,14 +60,40 @@ public class UsersViewDaoImpl implements UsersViewDao {
     }
 
     @Override
+    public boolean createFirstOwner(UserDto userDto) {
+        try (Session session = HibernateUtil.getSession()) {
+            Transaction transaction = session.beginTransaction();
+            try {
+                long users = session.createQuery("SELECT count(*) FROM UsersEntity", Long.class).getSingleResult();
+                if (users != 0) {
+                    transaction.rollback();
+                    return false;
+                }
+                // Concurrent first-owner attempts use the same primary key, so only one insert can succeed.
+                session.persist(new UsersEntity(userDto.getUserId(), userDto.getUserName(),
+                        userDto.getPassword(), userDto.getRole()));
+                transaction.commit();
+                return true;
+            } catch (RuntimeException e) {
+                if (transaction.isActive()) {
+                    transaction.rollback();
+                }
+                throw e;
+            }
+        }
+    }
+
+    @Override
     public boolean deleteUser(String userId) {
         Session session = HibernateUtil.getSession();
         Transaction transaction = session.beginTransaction();
 
         try {
 
-            Query<UsersEntity> query = session.createQuery("FROM UsersEntity WHERE userId = :userId", UsersEntity.class);
+            Query<UsersEntity> query = session.createQuery(
+                    "FROM UsersEntity WHERE userId = :userId AND role = :role", UsersEntity.class);
             query.setParameter("userId", userId);
+            query.setParameter("role", "employee");
             UsersEntity userEntity = query.uniqueResult();
 
             if (userEntity != null) {
@@ -69,6 +101,7 @@ public class UsersViewDaoImpl implements UsersViewDao {
                 transaction.commit();
                 return true;
             } else {
+                transaction.rollback();
                 return false;
             }
         } catch (Exception e) {
@@ -82,7 +115,7 @@ public class UsersViewDaoImpl implements UsersViewDao {
 
     @Override
     public String getLastUserId() {
-        String hql = "SELECT u.userId FROM UsersEntity u ORDER BY u.userId DESC";
+        String hql = "SELECT u.userId FROM UsersEntity u ORDER BY length(u.userId) DESC, u.userId DESC";
 
         try (Session session = HibernateUtil.getSession()) {
             Query<String> query = session.createQuery(hql, String.class);

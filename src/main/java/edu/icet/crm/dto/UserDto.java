@@ -10,6 +10,12 @@ import lombok.*;
 public class UserDto {
     private String userId;
     private String userName;
+    @ToString.Exclude
     private String password;
     private String role;
+
+    public UserDto(String userId, String userName) {
+        this.userId = userId;
+        this.userName = userName;
+    }
 }

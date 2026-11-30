@@ -7,39 +7,37 @@ import edu.icet.crm.dao.util.DaoType;
 import edu.icet.crm.dto.PlaceOrderDto;
 
 public class PlaceOrderBoImpl implements PlaceOrderBo {
-    PlaceOrderDao placeOrderDao= DaoFactory.getInstance().getDao(DaoType.PLACE_ORDER_DAO);
+    private final PlaceOrderDao placeOrderDao;
 
-    public String getLastOrderId(){
-
-        if (placeOrderDao.getLastOrderId()==null){
-            return "ord1";
-        }else {
-
-            int num = Integer.parseInt(placeOrderDao.getLastOrderId().split("[d]")[1]);
-            return String.format("ord%d", ++num);
-        }
+    public PlaceOrderBoImpl() {
+        this(DaoFactory.getInstance().getDao(DaoType.PLACE_ORDER_DAO));
     }
 
-    public int getLstItemId(){
-        if (placeOrderDao.getLastItemId()==null){
-            return 0;
-        }else {
-            return Integer.parseInt(placeOrderDao.getLastItemId().split("[m]")[1]);
-        }
-    }
-
-    public String getLastCustomerId(){
-        if (placeOrderDao.getLastCustomerId()==null){
-            return "cus1";
-        }else {
-
-            int num = Integer.parseInt(placeOrderDao.getLastCustomerId().split("[s]")[1]);
-            return String.format("cus%d", ++num);
-        }
+    PlaceOrderBoImpl(PlaceOrderDao placeOrderDao) {
+        this.placeOrderDao = placeOrderDao;
     }
 
     @Override
-    public void save(PlaceOrderDto placeOrderDto) {
-        placeOrderDao.save(placeOrderDto);
+    public String getLastOrderId() {
+        return "ord" + (numericSuffix(placeOrderDao.getLastOrderId()) + 1);
+    }
+
+    @Override
+    public int getLstItemId() {
+        return numericSuffix(placeOrderDao.getLastItemId());
+    }
+
+    @Override
+    public String getLastCustomerId() {
+        return "cus" + (numericSuffix(placeOrderDao.getLastCustomerId()) + 1);
+    }
+
+    private int numericSuffix(String id) {
+        return id == null ? 0 : Integer.parseInt(id.substring(3));
+    }
+
+    @Override
+    public boolean save(PlaceOrderDto placeOrderDto) {
+        return placeOrderDao.save(placeOrderDto);
     }
 }
