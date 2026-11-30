@@ -10,102 +10,83 @@ import edu.icet.crm.entity.OrdersEntity;
 import org.hibernate.Session;
 import org.hibernate.Transaction;
 
-import java.util.ArrayList;
-import java.util.List;
-import org.hibernate.query.Query;
+import java.util.logging.Logger;
 
 public class PlaceOrderDaoImpl implements PlaceOrderDao {
+    private static final Logger LOGGER = Logger.getLogger(PlaceOrderDaoImpl.class.getName());
 
+    @Override
     public String getLastOrderId() {
-        String hql = "SELECT o.orderId FROM OrdersEntity o ORDER BY o.orderId DESC";
-
-        try (Session session = HibernateUtil.getSession()) {
-            Query<String> query = session.createQuery(hql, String.class);
-            query.setMaxResults(1);
-
-            List<String> result = query.getResultList();
-            return result.isEmpty() ? null : result.get(0);
-        } catch (Exception e) {
-            e.printStackTrace();
-            return null;
-        }
+        return findLastId("SELECT o.orderId FROM OrdersEntity o "
+                + "ORDER BY cast(substring(o.orderId, 4, length(o.orderId)) as integer) DESC");
     }
 
+    @Override
     public String getLastCustomerId() {
-        String hql = "SELECT c.customerId FROM CustomerEntity c ORDER BY c.customerId DESC";
-
-        try (Session session = HibernateUtil.getSession()) {
-            Query<String> query = session.createQuery(hql, String.class);
-            query.setMaxResults(1);
-
-            List<String> result = query.getResultList();
-            return result.isEmpty() ? null : result.get(0);
-        } catch (Exception e) {
-            e.printStackTrace();
-            return null;
-        }
+        return findLastId("SELECT c.customerId FROM CustomerEntity c "
+                + "ORDER BY cast(substring(c.customerId, 4, length(c.customerId)) as integer) DESC");
     }
 
+    @Override
     public String getLastItemId() {
-        String hql = "SELECT i.itemId FROM ItemsEntity i ORDER BY i.itemId DESC";
+        return findLastId("SELECT i.itemId FROM ItemsEntity i "
+                + "ORDER BY cast(substring(i.itemId, 4, length(i.itemId)) as integer) DESC");
+    }
 
+    private String findLastId(String hql) {
         try (Session session = HibernateUtil.getSession()) {
-            Query<String> query = session.createQuery(hql, String.class);
-            query.setMaxResults(1);
-
-            List<String> result = query.getResultList();
-            return result.isEmpty() ? null : result.get(0);
-        } catch (Exception e) {
-            e.printStackTrace();
+            return session.createQuery(hql, String.class).setMaxResults(1).uniqueResult();
+        } catch (RuntimeException e) {
+            LOGGER.warning(() -> "Could not look up the latest repair ID (" + e.getClass().getSimpleName() + ").");
             return null;
         }
     }
 
-    public void save(PlaceOrderDto placeOrderDto) {
-        Session session = HibernateUtil.getSession();
-        Transaction transaction = session.beginTransaction();
+    @Override
+    public boolean save(PlaceOrderDto placeOrderDto) {
+        boolean committed = false;
+        try (Session session = HibernateUtil.getSession()) {
+            Transaction transaction = session.beginTransaction();
+            try {
+                CustomerEntity customerEntity = new CustomerEntity(
+                        placeOrderDto.getCustomerId(),
+                        placeOrderDto.getCustomerName(),
+                        placeOrderDto.getEmail(),
+                        placeOrderDto.getContactNumber()
+                );
+                session.save(customerEntity);
 
-        try {
-            // Save Customer
-            CustomerEntity customerEntity = new CustomerEntity(
-                    placeOrderDto.getCustomerId(),
-                    placeOrderDto.getCustomerName(),
-                    placeOrderDto.getEmail(),
-                    placeOrderDto.getContactNumber()
-            );
-            session.save(customerEntity);
-
-            // Save Order
-            OrdersEntity ordersEntity = new OrdersEntity(
-                    placeOrderDto.getOrderId(),
-                    placeOrderDto.getDate(),
-                    placeOrderDto.getNote(),
-                    "PENDING"
-            );
-            ordersEntity.setCustomer(customerEntity);
-            session.save(ordersEntity);
-
-            // Save Items
-            List<ItemsEntity> itemsEntities = new ArrayList<>();
-            for (OrderDetailsDto dto : placeOrderDto.getOrderDetailsDtoList()) {
-                ItemsEntity itemsEntity = new ItemsEntity(
-                        dto.getItemCode(),
-                        dto.getItemName(),
-                        dto.getCategory(),
+                OrdersEntity ordersEntity = new OrdersEntity(
+                        placeOrderDto.getOrderId(),
+                        placeOrderDto.getDate(),
+                        placeOrderDto.getNote(),
                         "PENDING"
                 );
-                itemsEntity.setOrder(ordersEntity);
-                itemsEntities.add(itemsEntity);
-                session.save(itemsEntity);
+                ordersEntity.setCustomer(customerEntity);
+                session.save(ordersEntity);
+
+                for (OrderDetailsDto dto : placeOrderDto.getOrderDetailsDtoList()) {
+                    ItemsEntity itemsEntity = new ItemsEntity(
+                            dto.getItemCode(),
+                            dto.getItemName(),
+                            dto.getCategory(),
+                            "PENDING"
+                    );
+                    itemsEntity.setOrder(ordersEntity);
+                    session.save(itemsEntity);
+                }
+
+                transaction.commit();
+                committed = true;
+            } catch (RuntimeException e) {
+                if (transaction.isActive()) {
+                    transaction.rollback();
+                }
+                throw e;
             }
-
-            transaction.commit();
-        } catch (Exception e) {
-
-            transaction.rollback();
-            e.printStackTrace();
-        } finally {
-            session.close();
+        } catch (RuntimeException e) {
+            LOGGER.warning(() -> "Could not finish saving the repair order (" + e.getClass().getSimpleName() + ").");
         }
+        return committed;
     }
 }

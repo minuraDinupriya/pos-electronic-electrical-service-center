@@ -123,7 +123,6 @@ public class PlaceOrderViewController {
     }
 
     private boolean isEmptyField(JFXTextField textField) {
-        System.out.println(textField.getText());
         return textField.getText().trim().isEmpty();
     }
 
@@ -140,11 +139,13 @@ public class PlaceOrderViewController {
     public void placeOrderBtnOnAction(ActionEvent actionEvent) {
         List<OrderDetailsDto> orderDetailsDtoList=new ArrayList<>();
 
+        String orderId = setOrderId();
+        lblOrderId.setText(orderId);
         int lastItemId= placeOrderBo.getLstItemId();
 
         for (PlaceOrderTm placeOrderTm:tmList){
             orderDetailsDtoList.add(new OrderDetailsDto(
-                    String.format("itm%d", ++lastItemId),
+                    "itm" + ++lastItemId,
                     placeOrderTm.getItemName(),
                     placeOrderTm.getCategory()
             ));
@@ -155,13 +156,16 @@ public class PlaceOrderViewController {
                 txtCustomerName.getText(),
                 txtEmail.getText(),
                 txtContactNumber.getText(),
-                lblOrderId.getText(),
+                orderId,
                 getCurrentDateAsString(),
                 txtNote.getText(),
                 orderDetailsDtoList
         );
 
-        placeOrderBo.save(placeOrderDto);
+        if (!placeOrderBo.save(placeOrderDto)) {
+            new Alert(Alert.AlertType.ERROR, "The repair order could not be saved. Your entries are still available. Try again.").show();
+            return;
+        }
 
         txtCustomerName.clear();
         txtContactNumber.clear();
